@@ -1,0 +1,17 @@
+packages:
+  "react-markdown": "Render AI responses with markdown formatting including tables and lists"
+  "remark-gfm": "Support GitHub Flavored Markdown for tables and advanced formatting in AI responses"
+  "framer-motion": "Add smooth page transitions and interactive micro-animations for a premium feel"
+
+images:
+  - path: "artifacts/stock-chatbot/public/images/dark-finance-bg.png"
+    description: "Extremely dark, subtle professional finance dashboard background. Deep blacks and dark charcoals with very faint, elegant grid lines and an almost imperceptible deep blue and neon green ambient glow in the corners. Highly minimal, premium corporate aesthetic."
+    aspect_ratio: "16:9"
+  - path: "artifacts/stock-chatbot/public/images/bot-avatar.png"
+    description: "A premium, minimalist app icon representing a modern AI stock trading assistant. Abstract geometric shape combining a subtle upward chart line and a spark/star, rendered in glowing neon green and deep blue on a pure black background. Sleek, professional, flat vector style."
+    aspect_ratio: "1:1"
+
+notes:
+  - Streaming SSE from /api/openai/conversations/:id/messages
+  - Orval generated hooks are available in @workspace/api-client-react
+  - Using dark mode finance theme by default (dark mode forced)

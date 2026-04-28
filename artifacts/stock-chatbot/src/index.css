@@ -1,0 +1,212 @@
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500;700&display=swap');
+@import "tailwindcss";
+@import "tw-animate-css";
+@plugin "@tailwindcss/typography";
+
+@custom-variant dark (&:is(.dark *));
+
+@theme inline {
+  --color-background: hsl(var(--background));
+  --color-foreground: hsl(var(--foreground));
+  --color-border: hsl(var(--border));
+  --color-input: hsl(var(--input));
+  --color-ring: hsl(var(--ring));
+
+  --color-card: hsl(var(--card));
+  --color-card-foreground: hsl(var(--card-foreground));
+  --color-card-border: hsl(var(--card-border));
+
+  --color-popover: hsl(var(--popover));
+  --color-popover-foreground: hsl(var(--popover-foreground));
+  --color-popover-border: hsl(var(--popover-border));
+
+  --color-primary: hsl(var(--primary));
+  --color-primary-foreground: hsl(var(--primary-foreground));
+  
+  --color-secondary: hsl(var(--secondary));
+  --color-secondary-foreground: hsl(var(--secondary-foreground));
+
+  --color-muted: hsl(var(--muted));
+  --color-muted-foreground: hsl(var(--muted-foreground));
+
+  --color-accent: hsl(var(--accent));
+  --color-accent-foreground: hsl(var(--accent-foreground));
+
+  --color-destructive: hsl(var(--destructive));
+  --color-destructive-foreground: hsl(var(--destructive-foreground));
+  
+  --color-success: hsl(var(--success));
+  --color-success-foreground: hsl(var(--success-foreground));
+
+  --color-sidebar: hsl(var(--sidebar));
+  --color-sidebar-foreground: hsl(var(--sidebar-foreground));
+  --color-sidebar-border: hsl(var(--sidebar-border));
+  --color-sidebar-primary: hsl(var(--sidebar-primary));
+  --color-sidebar-primary-foreground: hsl(var(--sidebar-primary-foreground));
+  --color-sidebar-accent: hsl(var(--sidebar-accent));
+  --color-sidebar-accent-foreground: hsl(var(--sidebar-accent-foreground));
+  --color-sidebar-ring: hsl(var(--sidebar-ring));
+
+  --font-sans: 'Inter', sans-serif;
+  --font-mono: 'JetBrains Mono', monospace;
+
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+  --radius-2xl: calc(var(--radius) + 8px);
+}
+
+/* Base Finance Dark Theme (Forcing dark aesthetics) */
+:root {
+  --background: 240 10% 4%;
+  --foreground: 0 0% 98%;
+  
+  --card: 240 10% 6%;
+  --card-foreground: 0 0% 98%;
+  --card-border: 240 10% 12%;
+  
+  --popover: 240 10% 6%;
+  --popover-foreground: 0 0% 98%;
+  --popover-border: 240 10% 12%;
+  
+  /* Primary Action - Tech Blue */
+  --primary: 217 91% 60%;
+  --primary-foreground: 0 0% 100%;
+  
+  /* Secondary / Surface */
+  --secondary: 240 6% 12%;
+  --secondary-foreground: 0 0% 98%;
+  
+  /* Muted text / backgrounds */
+  --muted: 240 6% 12%;
+  --muted-foreground: 240 5% 65%;
+  
+  /* Accent - Neon Green for positive stock moves */
+  --accent: 152 76% 40%;
+  --accent-foreground: 0 0% 100%;
+  
+  /* Success specifically for P&L / Buying */
+  --success: 152 76% 40%;
+  --success-foreground: 0 0% 100%;
+
+  /* Destructive - Red for negative stock moves */
+  --destructive: 348 83% 47%;
+  --destructive-foreground: 0 0% 100%;
+  
+  --border: 240 10% 16%;
+  --input: 240 10% 12%;
+  --ring: 217 91% 60%;
+  
+  --sidebar: 240 10% 4%;
+  --sidebar-foreground: 0 0% 98%;
+  --sidebar-border: 240 10% 12%;
+  --sidebar-primary: 217 91% 60%;
+  --sidebar-primary-foreground: 0 0% 100%;
+  --sidebar-accent: 240 6% 12%;
+  --sidebar-accent-foreground: 0 0% 98%;
+  --sidebar-ring: 217 91% 60%;
+
+  --radius: 0.75rem;
+}
+
+@layer base {
+  * {
+    @apply border-border;
+  }
+  body {
+    @apply bg-background text-foreground font-sans antialiased selection:bg-primary/30;
+  }
+  
+  /* Markdown Typography Customization */
+  .prose {
+    @apply text-foreground/90 leading-relaxed max-w-none;
+  }
+  .prose p {
+    @apply mb-4 last:mb-0;
+  }
+  .prose h1, .prose h2, .prose h3, .prose h4 {
+    @apply text-foreground font-semibold mt-6 mb-3 tracking-tight;
+  }
+  .prose h1 { @apply text-2xl; }
+  .prose h2 { @apply text-xl; }
+  .prose h3 { @apply text-lg; }
+  
+  .prose strong {
+    @apply font-bold text-foreground;
+  }
+  .prose ul {
+    @apply list-disc list-outside pl-5 mb-4 space-y-1;
+  }
+  .prose ol {
+    @apply list-decimal list-outside pl-5 mb-4 space-y-1;
+  }
+  .prose li::marker {
+    @apply text-muted-foreground;
+  }
+  .prose code {
+    @apply font-mono text-sm bg-secondary text-primary-foreground px-1.5 py-0.5 rounded-md;
+  }
+  .prose pre {
+    @apply font-mono text-sm bg-black border border-border p-4 rounded-xl overflow-x-auto mb-4;
+  }
+  .prose pre code {
+    @apply bg-transparent p-0 text-foreground/90;
+  }
+  
+  /* Beautiful Tables for financial data */
+  .prose table {
+    @apply w-full text-left border-collapse mb-4 text-sm overflow-hidden rounded-xl border border-border/50 block md:table;
+  }
+  .prose thead {
+    @apply bg-secondary/50;
+  }
+  .prose th {
+    @apply font-medium text-muted-foreground p-3 border-b border-border/50 whitespace-nowrap;
+  }
+  .prose td {
+    @apply p-3 border-b border-border/20;
+  }
+  .prose tbody tr:last-child td {
+    @apply border-0;
+  }
+  .prose tbody tr:hover {
+    @apply bg-secondary/20 transition-colors;
+  }
+  
+  /* Style stock tickers like AAPL in markdown */
+  .prose strong:contains('$'), .ticker-badge {
+    @apply inline-flex items-center px-1.5 py-0.5 rounded text-xs font-mono font-bold bg-primary/10 text-primary border border-primary/20;
+  }
+}
+
+/* Custom Scrollbar for sleek dark mode */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: hsl(var(--muted-foreground) / 0.3);
+  border-radius: 10px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: hsl(var(--muted-foreground) / 0.5);
+}
+
+/* Streaming cursor animation */
+@keyframes blink {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0; }
+}
+.cursor-blink {
+  animation: blink 1s step-end infinite;
+  @apply inline-block w-2 h-4 bg-primary align-middle ml-1 translate-y-[2px];
+}
+
+/* Glassmorphism utilities */
+.glass-panel {
+  @apply bg-card/60 backdrop-blur-xl border border-white/5 shadow-2xl shadow-black/50;
+}
