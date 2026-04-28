@@ -74,7 +74,56 @@ Formatting rules:
 - When live data is provided in the context, reference it explicitly (e.g., "Currently trading at $X")
 - Be direct, professional, and data-driven
 
+CHART RENDERING (IMPORTANT):
+- Whenever you discuss a specific stock ticker in detail, embed a chart by inserting a marker on its own line in the format: [CHART:TICKER]
+- Example: [CHART:AAPL] will render an interactive price chart for Apple.
+- Place the marker right after introducing the ticker, before the analysis.
+- One chart per ticker, max 3 charts per response.
+- Use ONLY valid US-listed tickers (1-5 uppercase letters).
+
 Always add a brief disclaimer that this is for informational purposes only.`;
+
+router.get("/chart/:symbol", async (req, res) => {
+  try {
+    const symbol = String(req.params.symbol || "").toUpperCase().trim();
+    if (!/^[A-Z]{1,5}$/.test(symbol)) {
+      res.status(400).json({ error: "Invalid symbol" });
+      return;
+    }
+    if (!ALPHA_VANTAGE_KEY) {
+      res.status(503).json({ error: "Market data provider not configured" });
+      return;
+    }
+
+    const url = `https://www.alphavantage.co/query?function=TIME_SERIES_DAILY&symbol=${symbol}&outputsize=compact&apikey=${ALPHA_VANTAGE_KEY}`;
+    const resp = await fetch(url);
+    const data = (await resp.json()) as Record<string, any>;
+
+    const series = data["Time Series (Daily)"];
+    if (!series) {
+      const note = data["Note"] || data["Information"] || data["Error Message"];
+      res.status(502).json({ error: note || "No data returned for symbol" });
+      return;
+    }
+
+    const points = Object.entries(series)
+      .map(([date, v]: [string, any]) => ({
+        date,
+        open: parseFloat(v["1. open"]),
+        high: parseFloat(v["2. high"]),
+        low: parseFloat(v["3. low"]),
+        close: parseFloat(v["4. close"]),
+        volume: parseInt(v["5. volume"], 10),
+      }))
+      .sort((a, b) => a.date.localeCompare(b.date));
+
+    res.setHeader("Cache-Control", "public, max-age=300");
+    res.json({ symbol, points });
+  } catch (err) {
+    req.log.error({ err }, "Failed to fetch chart data");
+    res.status(500).json({ error: "Failed to fetch chart data" });
+  }
+});
 
 router.get("/conversations", async (req, res) => {
   try {

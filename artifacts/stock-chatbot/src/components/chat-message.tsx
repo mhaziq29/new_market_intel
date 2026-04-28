@@ -1,10 +1,39 @@
-import { memo } from "react";
+import { memo, Fragment, useMemo } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { format } from "date-fns";
-import { User, Sparkles, TrendingUp, TrendingDown } from "lucide-react";
+import { User, Sparkles } from "lucide-react";
 import { cn } from "@/lib/utils";
 import type { MessageState } from "@/hooks/use-chat-stream";
+import { StockChart } from "@/components/stock-chart";
+
+const CHART_MARKER = /\[CHART:([A-Z]{1,5})\]/g;
+
+interface Segment {
+  type: "text" | "chart";
+  value: string;
+}
+
+function splitChartMarkers(content: string): Segment[] {
+  const segments: Segment[] = [];
+  let lastIndex = 0;
+  let match: RegExpExecArray | null;
+  CHART_MARKER.lastIndex = 0;
+  while ((match = CHART_MARKER.exec(content)) !== null) {
+    if (match.index > lastIndex) {
+      segments.push({ type: "text", value: content.slice(lastIndex, match.index) });
+    }
+    segments.push({ type: "chart", value: match[1] });
+    lastIndex = match.index + match[0].length;
+  }
+  if (lastIndex < content.length) {
+    segments.push({ type: "text", value: content.slice(lastIndex) });
+  }
+  if (segments.length === 0) {
+    segments.push({ type: "text", value: content });
+  }
+  return segments;
+}
 
 interface ChatMessageProps {
   message: MessageState;
@@ -82,31 +111,10 @@ export const ChatMessage = memo(({ message }: ChatMessageProps) => {
                 {message.content}
               </p>
             ) : (
-              <div className="prose prose-invert max-w-none text-[15px]">
-                <ReactMarkdown 
-                  remarkPlugins={[remarkGfm]}
-                  components={{
-                    // Custom renderer for strong tags to detect stock tickers and apply coloring
-                    strong: ({node, children, ...props}) => {
-                      const content = String(children);
-                      if (content.startsWith('$') || /^[A-Z]{2,5}$/.test(content)) {
-                        // Looks like a ticker
-                        return <span className="font-mono font-bold text-primary bg-primary/10 px-1.5 py-0.5 rounded border border-primary/20">{children}</span>;
-                      }
-                      if (content.toLowerCase().includes('buy') || content.toLowerCase().includes('bullish') || content.toLowerCase().includes('target')) {
-                         return <strong className="text-success" {...props}>{children}</strong>;
-                      }
-                      if (content.toLowerCase().includes('sell') || content.toLowerCase().includes('bearish') || content.toLowerCase().includes('risk')) {
-                         return <strong className="text-destructive" {...props}>{children}</strong>;
-                      }
-                      return <strong {...props}>{children}</strong>;
-                    }
-                  }}
-                >
-                  {message.content || (message.isStreaming ? "" : "...")}
-                </ReactMarkdown>
-                {message.isStreaming && <span className="cursor-blink" />}
-              </div>
+              <BotContent
+                content={message.content}
+                isStreaming={!!message.isStreaming}
+              />
             )}
           </div>
         </div>
@@ -115,3 +123,69 @@ export const ChatMessage = memo(({ message }: ChatMessageProps) => {
   );
 });
 ChatMessage.displayName = "ChatMessage";
+
+interface BotContentProps {
+  content: string;
+  isStreaming: boolean;
+}
+
+function BotContent({ content, isStreaming }: BotContentProps) {
+  const segments = useMemo(() => splitChartMarkers(content || ""), [content]);
+
+  return (
+    <div className="prose prose-invert max-w-none text-[15px]">
+      {segments.map((seg, i) =>
+        seg.type === "chart" ? (
+          <StockChart key={`chart-${i}-${seg.value}`} symbol={seg.value} />
+        ) : (
+          <Fragment key={`text-${i}`}>
+            <ReactMarkdown
+              remarkPlugins={[remarkGfm]}
+              components={{
+                strong: ({ node, children, ...props }) => {
+                  const text = String(children);
+                  if (text.startsWith("$") || /^[A-Z]{2,5}$/.test(text)) {
+                    return (
+                      <span className="font-mono font-bold text-primary bg-primary/10 px-1.5 py-0.5 rounded border border-primary/20">
+                        {children}
+                      </span>
+                    );
+                  }
+                  if (
+                    text.toLowerCase().includes("buy") ||
+                    text.toLowerCase().includes("bullish") ||
+                    text.toLowerCase().includes("target")
+                  ) {
+                    return (
+                      <strong className="text-success" {...props}>
+                        {children}
+                      </strong>
+                    );
+                  }
+                  if (
+                    text.toLowerCase().includes("sell") ||
+                    text.toLowerCase().includes("bearish") ||
+                    text.toLowerCase().includes("risk")
+                  ) {
+                    return (
+                      <strong className="text-destructive" {...props}>
+                        {children}
+                      </strong>
+                    );
+                  }
+                  return <strong {...props}>{children}</strong>;
+                },
+              }}
+            >
+              {seg.value || (isStreaming && i === segments.length - 1 ? "" : "")}
+            </ReactMarkdown>
+          </Fragment>
+        )
+      )}
+      {isStreaming && <span className="cursor-blink" />}
+    </div>
+  );
+}
+
+// Suppress unused import warning for icons that may be used by other parts later
+void Sparkles;
