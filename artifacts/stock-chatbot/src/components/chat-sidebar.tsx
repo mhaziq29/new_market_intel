@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { useQueryClient } from "@tanstack/react-query";
 import { getListOpenaiConversationsQueryKey } from "@workspace/api-client-react";
+import { ThemeSwitcher } from "@/components/theme-switcher";
 
 export function ChatSidebar() {
   const [location, setLocation] = useLocation();
@@ -131,6 +132,10 @@ export function ChatSidebar() {
             );
           })
         )}
+      </div>
+
+      <div className="p-3 border-t border-sidebar-border/50 relative z-10">
+        <ThemeSwitcher />
       </div>
     </div>
   );
