@@ -8,11 +8,21 @@ export type MessageState = {
   isStreaming?: boolean;
 };
 
-export function useChatStream(conversationId?: number) {
+interface UseChatStreamOptions {
+  onTitleUpdated?: (title: string) => void;
+  onComplete?: () => void;
+}
+
+export function useChatStream(
+  conversationId?: number,
+  options: UseChatStreamOptions = {},
+) {
   const [messages, setMessages] = useState<MessageState[]>([]);
   const [isTyping, setIsTyping] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
+  const optionsRef = useRef(options);
+  optionsRef.current = options;
 
   const sendMessage = useCallback(
     async (content: string) => {
@@ -68,7 +78,10 @@ export function useChatStream(conversationId?: number) {
                 setMessages((prev) =>
                   prev.map((m) => (m.id === tempAssistantId ? { ...m, isStreaming: false } : m))
                 );
+                optionsRef.current.onComplete?.();
                 break outer;
+              } else if (data.titleUpdated) {
+                optionsRef.current.onTitleUpdated?.(String(data.titleUpdated));
               } else if (data.content) {
                 setMessages((prev) =>
                   prev.map((m) =>

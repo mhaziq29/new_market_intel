@@ -44,6 +44,105 @@ async function fetchMarketData(symbols: string[]): Promise<string> {
   return `\n\n[Live Market Data from Alpha Vantage]\n${results.join("\n")}\n`;
 }
 
+function sentimentLabel(score: number): string {
+  if (score >= 0.35) return "Bullish";
+  if (score >= 0.15) return "Somewhat-Bullish";
+  if (score > -0.15) return "Neutral";
+  if (score > -0.35) return "Somewhat-Bearish";
+  return "Bearish";
+}
+
+async function fetchNewsForTickers(symbols: string[]): Promise<string> {
+  if (!ALPHA_VANTAGE_KEY || symbols.length === 0) return "";
+
+  const sections: string[] = [];
+
+  for (const symbol of symbols.slice(0, 3)) {
+    try {
+      const url = `https://www.alphavantage.co/query?function=NEWS_SENTIMENT&tickers=${symbol}&limit=8&sort=LATEST&apikey=${ALPHA_VANTAGE_KEY}`;
+      const resp = await fetch(url);
+      const data = (await resp.json()) as Record<string, any>;
+      const feed = Array.isArray(data?.feed) ? data.feed : [];
+      if (feed.length === 0) continue;
+
+      const lines: string[] = [];
+      let bullish = 0;
+      let bearish = 0;
+      let neutral = 0;
+
+      for (const item of feed.slice(0, 6)) {
+        const tickerSentiments = Array.isArray(item.ticker_sentiment)
+          ? item.ticker_sentiment
+          : [];
+        const ts = tickerSentiments.find(
+          (t: any) => String(t.ticker).toUpperCase() === symbol
+        );
+        const score = ts ? parseFloat(ts.ticker_sentiment_score) : parseFloat(item.overall_sentiment_score ?? "0");
+        const label = isFinite(score) ? sentimentLabel(score) : "Neutral";
+        if (label.includes("Bullish")) bullish++;
+        else if (label.includes("Bearish")) bearish++;
+        else neutral++;
+
+        const rawDate: string = item.time_published || "";
+        const friendly = rawDate.length >= 8
+          ? `${rawDate.slice(0, 4)}-${rawDate.slice(4, 6)}-${rawDate.slice(6, 8)}`
+          : "";
+        const source = item.source || "Unknown";
+        const title = (item.title || "").trim();
+        const summary = (item.summary || "").trim().slice(0, 220);
+
+        lines.push(`- (${friendly}, ${source}, sentiment: ${label} ${isFinite(score) ? score.toFixed(2) : ""}) ${title}\n  ${summary}`);
+      }
+
+      const total = bullish + bearish + neutral || 1;
+      const tilt =
+        bullish > bearish
+          ? `Tilt: BULLISH (${bullish}/${total} positive)`
+          : bearish > bullish
+            ? `Tilt: BEARISH (${bearish}/${total} negative)`
+            : `Tilt: MIXED (${neutral}/${total} neutral)`;
+
+      sections.push(`### News for ${symbol} — ${tilt}\n${lines.join("\n")}`);
+    } catch {
+      // skip failed lookups
+    }
+  }
+
+  if (sections.length === 0) return "";
+
+  return `\n\n[Recent News & Sentiment from Alpha Vantage]\n${sections.join("\n\n")}\n`;
+}
+
+async function generateConversationTitle(
+  userMessage: string,
+  assistantMessage: string,
+): Promise<string | null> {
+  try {
+    const completion = await groq.chat.completions.create({
+      model: "llama-3.1-8b-instant",
+      max_tokens: 30,
+      temperature: 0.3,
+      messages: [
+        {
+          role: "system",
+          content:
+            "Generate a concise 3-6 word title for this stock-market conversation. Use Title Case. No quotes, no punctuation at the end, no emojis. Mention the ticker if one is discussed. Reply with only the title.",
+        },
+        {
+          role: "user",
+          content: `User: ${userMessage.slice(0, 400)}\n\nAssistant: ${assistantMessage.slice(0, 800)}`,
+        },
+      ],
+    });
+    const raw = completion.choices[0]?.message?.content?.trim() ?? "";
+    const cleaned = raw.replace(/^["'`]+|["'`.!?]+$/g, "").trim();
+    if (!cleaned) return null;
+    return cleaned.length > 60 ? cleaned.slice(0, 60) : cleaned;
+  } catch {
+    return null;
+  }
+}
+
 function extractTickers(text: string): string[] {
   const matches = text.match(/\b([A-Z]{1,5})\b/g) ?? [];
   const common = new Set([
@@ -81,7 +180,15 @@ CHART RENDERING (IMPORTANT):
 - One chart per ticker, max 3 charts per response.
 - Use ONLY valid US-listed tickers (1-5 uppercase letters).
 
-Always add a brief disclaimer that this is for informational purposes only.`;
+SHORT-TERM OUTLOOK (REQUIRED when a ticker is the focus):
+- After the analysis, add a section titled "### Short-Term Outlook (Next 1–2 Weeks)".
+- State a clear directional call: **Likely Up**, **Likely Down**, or **Neutral / Range-Bound**.
+- Give a confidence level: Low / Medium / High.
+- Then list 3–5 bullet points titled "Reasons", citing SPECIFIC catalysts from the provided news headlines and live market data (e.g. earnings beat, downgrade, product launch, macro event, sector rotation). Quote the headline source in parentheses where relevant.
+- If news data is not available, say so honestly and base the outlook on technicals and price action only.
+- Never claim certainty. Use phrases like "leans toward", "supports", "suggests".
+
+Always end with a brief disclaimer that this is for informational purposes only and not financial advice.`;
 
 router.get("/chart/:symbol", async (req, res) => {
   try {
@@ -231,9 +338,13 @@ router.post("/conversations/:id/messages", async (req, res) => {
       content: body.content,
     });
 
-    // Fetch live market data for any tickers mentioned
+    // Fetch live market data + recent news for any tickers mentioned
     const tickers = extractTickers(body.content);
-    const marketContext = await fetchMarketData(tickers);
+    const [marketContext, newsContext] = await Promise.all([
+      fetchMarketData(tickers),
+      fetchNewsForTickers(tickers),
+    ]);
+    const liveContext = `${marketContext}${newsContext}`;
 
     // Build message history for the LLM
     const history = await db
@@ -255,11 +366,11 @@ router.post("/conversations/:id/messages", async (req, res) => {
       }
     }
 
-    // Inject market data into the last user message if we have it
-    if (marketContext) {
+    // Inject market data + news into the last user message if we have it
+    if (liveContext) {
       const last = chatMessages[chatMessages.length - 1];
       if (last.role === "user") {
-        last.content = last.content + marketContext;
+        last.content = last.content + liveContext;
       }
     }
 
@@ -289,6 +400,29 @@ router.post("/conversations/:id/messages", async (req, res) => {
       role: "assistant",
       content: fullResponse,
     });
+
+    // Auto-name the conversation after the first exchange.
+    // Considers the conversation "unnamed" if it has the placeholder title
+    // or a short slug derived from the user message (the previous behaviour).
+    const previousUserMessages = history.filter((m) => m.role === "user").length;
+    const isFirstExchange = previousUserMessages <= 1;
+    const placeholderTitle = body.content.split(" ").slice(0, 6).join(" ");
+    const looksUnnamed =
+      !conv.title ||
+      conv.title === "New Analysis" ||
+      conv.title === placeholderTitle ||
+      conv.title.length <= 4;
+
+    if (isFirstExchange && looksUnnamed) {
+      const newTitle = await generateConversationTitle(body.content, fullResponse);
+      if (newTitle) {
+        await db
+          .update(conversations)
+          .set({ title: newTitle })
+          .where(eq(conversations.id, id));
+        res.write(`data: ${JSON.stringify({ titleUpdated: newTitle })}\n\n`);
+      }
+    }
 
     res.write(`data: ${JSON.stringify({ done: true })}\n\n`);
     res.end();

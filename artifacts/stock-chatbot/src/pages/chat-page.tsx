@@ -29,7 +29,18 @@ export function ChatPage() {
   );
 
   const { messages, setMessages, sendMessage, isTyping, error, stopGeneration } =
-    useChatStream(conversationId);
+    useChatStream(conversationId, {
+      onTitleUpdated: () => {
+        queryClient.invalidateQueries({
+          queryKey: getListOpenaiConversationsQueryKey(),
+        });
+      },
+      onComplete: () => {
+        queryClient.invalidateQueries({
+          queryKey: getListOpenaiConversationsQueryKey(),
+        });
+      },
+    });
 
   const { mutateAsync: createConv } = useCreateOpenaiConversation();
 
@@ -68,8 +79,9 @@ export function ChatPage() {
   const handleInitialSend = async (content: string) => {
     if (!content.trim()) return;
     try {
-      const title = content.split(" ").slice(0, 6).join(" ");
-      const newConv = await createConv({ data: { title } });
+      // Use a placeholder; the server will auto-generate a real title
+      // after the first AI response and stream it back to us.
+      const newConv = await createConv({ data: { title: "New Analysis" } });
       queryClient.invalidateQueries({ queryKey: getListOpenaiConversationsQueryKey() });
       sessionStorage.setItem("pending_message", content);
       setLocation(`/c/${newConv.id}`);
