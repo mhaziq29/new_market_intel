@@ -12,6 +12,7 @@ import { ChatInput } from "@/components/chat-input";
 import { ChatMessage } from "@/components/chat-message";
 import { EmptyState } from "@/components/empty-state";
 import { useChatStream } from "@/hooks/use-chat-stream";
+import { ThemeSwitcher } from "@/components/theme-switcher";
 
 export function ChatPage() {
   const { id } = useParams();
@@ -92,6 +93,13 @@ export function ChatPage() {
       <ChatSidebar />
 
       <main className="flex-1 flex flex-col h-full relative z-10 min-w-0">
+        {/* Top bar with theme switcher (always visible) */}
+        <div className="shrink-0 flex items-center justify-end gap-2 px-4 md:px-8 py-3 border-b border-border/20 bg-background/60 backdrop-blur">
+          <div className="w-56">
+            <ThemeSwitcher />
+          </div>
+        </div>
+
         {/* Chat messages */}
         <div
           ref={scrollRef}
