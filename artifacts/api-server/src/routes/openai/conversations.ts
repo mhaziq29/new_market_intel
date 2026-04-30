@@ -113,6 +113,43 @@ async function fetchNewsForTickers(symbols: string[]): Promise<string> {
   return `\n\n[Recent News & Sentiment from Alpha Vantage]\n${sections.join("\n\n")}\n`;
 }
 
+async function generateFollowUps(
+  userMessage: string,
+  assistantMessage: string,
+): Promise<string[]> {
+  try {
+    const completion = await groq.chat.completions.create({
+      model: "llama-3.1-8b-instant",
+      max_tokens: 200,
+      temperature: 0.6,
+      messages: [
+        {
+          role: "system",
+          content:
+            "You generate exactly 3 short, useful follow-up questions a user might ask next about stocks or markets, given the prior exchange. Each question must be 4-9 words, in second person, with no numbering or bullets. Output ONLY a JSON array of 3 strings, nothing else. Example: [\"Compare with MSFT?\", \"Show 1-year chart\", \"What are the risks?\"]",
+        },
+        {
+          role: "user",
+          content: `User asked: ${userMessage.slice(0, 400)}\n\nAssistant replied: ${assistantMessage.slice(0, 1500)}\n\nGenerate 3 follow-up questions.`,
+        },
+      ],
+    });
+    const raw = completion.choices[0]?.message?.content?.trim() ?? "";
+    const start = raw.indexOf("[");
+    const end = raw.lastIndexOf("]");
+    if (start === -1 || end === -1) return [];
+    const parsed = JSON.parse(raw.slice(start, end + 1));
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter((s) => typeof s === "string")
+      .map((s: string) => s.trim().replace(/^["'`]+|["'`]+$/g, ""))
+      .filter((s) => s.length > 0 && s.length <= 100)
+      .slice(0, 3);
+  } catch {
+    return [];
+  }
+}
+
 async function generateConversationTitle(
   userMessage: string,
   assistantMessage: string,
@@ -320,6 +357,35 @@ router.get("/conversations/:id", async (req, res) => {
   }
 });
 
+router.patch("/conversations/:id", async (req, res) => {
+  try {
+    const id = parseInt(req.params.id, 10);
+    if (Number.isNaN(id)) {
+      res.status(400).json({ error: "Invalid id" });
+      return;
+    }
+    const rawTitle = typeof req.body?.title === "string" ? req.body.title : "";
+    const title = rawTitle.trim().slice(0, 100);
+    if (!title) {
+      res.status(400).json({ error: "Title is required" });
+      return;
+    }
+    const [updated] = await db
+      .update(conversations)
+      .set({ title })
+      .where(eq(conversations.id, id))
+      .returning();
+    if (!updated) {
+      res.status(404).json({ error: "Conversation not found" });
+      return;
+    }
+    res.json(updated);
+  } catch (err) {
+    req.log.error({ err }, "Failed to update conversation");
+    res.status(500).json({ error: "Failed to update conversation" });
+  }
+});
+
 router.delete("/conversations/:id", async (req, res) => {
   try {
     const id = parseInt(req.params.id, 10);
@@ -451,16 +517,32 @@ router.post("/conversations/:id/messages", async (req, res) => {
       conv.title === placeholderTitle ||
       conv.title.length <= 4;
 
-    if (isFirstExchange && looksUnnamed) {
-      const newTitle = await generateConversationTitle(body.content, fullResponse);
-      if (newTitle) {
-        await db
-          .update(conversations)
-          .set({ title: newTitle })
-          .where(eq(conversations.id, id));
-        res.write(`data: ${JSON.stringify({ titleUpdated: newTitle })}\n\n`);
-      }
-    }
+    const titlePromise =
+      isFirstExchange && looksUnnamed
+        ? generateConversationTitle(body.content, fullResponse).then(
+            async (newTitle) => {
+              if (newTitle) {
+                await db
+                  .update(conversations)
+                  .set({ title: newTitle })
+                  .where(eq(conversations.id, id));
+                res.write(
+                  `data: ${JSON.stringify({ titleUpdated: newTitle })}\n\n`,
+                );
+              }
+            },
+          )
+        : Promise.resolve();
+
+    const followUpsPromise = generateFollowUps(body.content, fullResponse).then(
+      (followups) => {
+        if (followups.length > 0) {
+          res.write(`data: ${JSON.stringify({ followups })}\n\n`);
+        }
+      },
+    );
+
+    await Promise.all([titlePromise, followUpsPromise]);
 
     res.write(`data: ${JSON.stringify({ done: true })}\n\n`);
     res.end();

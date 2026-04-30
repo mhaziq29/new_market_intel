@@ -1,8 +1,8 @@
-import { memo, Fragment, useMemo } from "react";
+import { memo, Fragment, useMemo, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { format } from "date-fns";
-import { User, Sparkles } from "lucide-react";
+import { User, Sparkles, Copy, RotateCw, Check } from "lucide-react";
 import { cn } from "@/lib/utils";
 import type { MessageState } from "@/hooks/use-chat-stream";
 import { StockChart } from "@/components/stock-chart";
@@ -37,10 +37,23 @@ function splitChartMarkers(content: string): Segment[] {
 
 interface ChatMessageProps {
   message: MessageState;
+  onRegenerate?: () => void;
+  canRegenerate?: boolean;
 }
 
-export const ChatMessage = memo(({ message }: ChatMessageProps) => {
+export const ChatMessage = memo(({ message, onRegenerate, canRegenerate }: ChatMessageProps) => {
   const isUser = message.role === "user";
+  const [copied, setCopied] = useState(false);
+
+  const handleCopy = async () => {
+    try {
+      await navigator.clipboard.writeText(message.content || "");
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1600);
+    } catch {
+      // ignore
+    }
+  };
 
   return (
     <div
@@ -117,6 +130,38 @@ export const ChatMessage = memo(({ message }: ChatMessageProps) => {
               />
             )}
           </div>
+
+          {/* Action row for assistant messages */}
+          {!isUser && !message.isStreaming && message.content && (
+            <div className="flex items-center gap-1 mt-2 px-1 opacity-60 hover:opacity-100 transition-opacity">
+              <button
+                type="button"
+                onClick={handleCopy}
+                className="flex items-center gap-1.5 px-2 py-1 text-[11px] font-medium text-muted-foreground hover:text-foreground hover:bg-secondary/60 rounded-md transition-colors"
+                title="Copy reply"
+              >
+                {copied ? (
+                  <>
+                    <Check className="w-3 h-3 text-success" /> Copied
+                  </>
+                ) : (
+                  <>
+                    <Copy className="w-3 h-3" /> Copy
+                  </>
+                )}
+              </button>
+              {canRegenerate && onRegenerate && (
+                <button
+                  type="button"
+                  onClick={onRegenerate}
+                  className="flex items-center gap-1.5 px-2 py-1 text-[11px] font-medium text-muted-foreground hover:text-foreground hover:bg-secondary/60 rounded-md transition-colors"
+                  title="Regenerate response"
+                >
+                  <RotateCw className="w-3 h-3" /> Regenerate
+                </button>
+              )}
+            </div>
+          )}
         </div>
       </div>
     </div>

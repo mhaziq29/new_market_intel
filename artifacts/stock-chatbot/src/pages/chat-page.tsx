@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState, useCallback } from "react";
 import { useLocation, useParams } from "wouter";
 import { useQueryClient } from "@tanstack/react-query";
 import {
@@ -6,6 +6,7 @@ import {
   useGetOpenaiConversation,
   getListOpenaiConversationsQueryKey,
 } from "@workspace/api-client-react";
+import { Menu, Sparkles } from "lucide-react";
 
 import { ChatSidebar } from "@/components/chat-sidebar";
 import { ChatInput } from "@/components/chat-input";
@@ -43,6 +44,37 @@ export function ChatPage() {
     });
 
   const { mutateAsync: createConv } = useCreateOpenaiConversation();
+  const [isMobileSidebarOpen, setMobileSidebarOpen] = useState(false);
+
+  // Close the mobile sidebar whenever the route (conversation) changes.
+  useEffect(() => {
+    setMobileSidebarOpen(false);
+  }, [conversationId]);
+
+  // Find the most recent user message (used to regenerate the latest reply)
+  const lastAssistantIndex = (() => {
+    for (let i = messages.length - 1; i >= 0; i--) {
+      if (messages[i].role === "assistant") return i;
+    }
+    return -1;
+  })();
+  const lastAssistantFollowups =
+    lastAssistantIndex >= 0
+      ? messages[lastAssistantIndex].followups ?? []
+      : [];
+
+  const handleRegenerate = useCallback(() => {
+    if (isTyping) return;
+    // Find the user message immediately preceding the latest assistant message
+    let userMsg: string | null = null;
+    for (let i = messages.length - 1; i >= 0; i--) {
+      if (messages[i].role === "user") {
+        userMsg = messages[i].content;
+        break;
+      }
+    }
+    if (userMsg) sendMessage(userMsg);
+  }, [messages, isTyping, sendMessage]);
 
   // When conversation data first loads, populate messages from DB
   useEffect(() => {
@@ -102,12 +134,25 @@ export function ChatPage() {
         }}
       />
 
-      <ChatSidebar />
+      <ChatSidebar
+        isMobileOpen={isMobileSidebarOpen}
+        onMobileClose={() => setMobileSidebarOpen(false)}
+      />
 
       <main className="flex-1 flex flex-col h-full relative z-10 min-w-0">
-        {/* Top bar with theme switcher (always visible) */}
-        <div className="shrink-0 flex items-center justify-end gap-2 px-4 md:px-8 py-3 border-b border-border/20 bg-background/60 backdrop-blur">
-          <div className="w-56">
+        {/* Top bar */}
+        <div className="shrink-0 flex items-center justify-between gap-2 px-4 md:px-8 py-3 border-b border-border/20 bg-background/60 backdrop-blur">
+          <button
+            type="button"
+            onClick={() => setMobileSidebarOpen(true)}
+            className="md:hidden flex items-center justify-center w-9 h-9 rounded-md hover:bg-secondary/60 text-foreground"
+            aria-label="Open menu"
+          >
+            <Menu className="w-5 h-5" />
+          </button>
+          <div className="md:hidden text-sm font-semibold tracking-tight">MarketIntel</div>
+          <div className="flex-1" />
+          <div className="w-44 sm:w-56">
             <ThemeSwitcher />
           </div>
         </div>
@@ -131,9 +176,36 @@ export function ChatPage() {
                     Start the conversation below.
                   </div>
                 )}
-                {messages.map((msg, idx) => (
-                  <ChatMessage key={String(msg.id) + idx} message={msg} />
-                ))}
+                {messages.map((msg, idx) => {
+                  const isLastAssistant =
+                    msg.role === "assistant" && idx === lastAssistantIndex;
+                  return (
+                    <ChatMessage
+                      key={String(msg.id) + idx}
+                      message={msg}
+                      onRegenerate={isLastAssistant ? handleRegenerate : undefined}
+                      canRegenerate={isLastAssistant && !isTyping}
+                    />
+                  );
+                })}
+                {/* Follow-up suggestions appear after the most recent completed assistant reply */}
+                {!isTyping && lastAssistantFollowups.length > 0 && (
+                  <div className="ml-14 -mt-4 mb-6 flex flex-wrap gap-2 animate-in fade-in slide-in-from-bottom-2 duration-300">
+                    <span className="flex items-center gap-1 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground/60 mr-1">
+                      <Sparkles className="w-3 h-3" /> Follow up
+                    </span>
+                    {lastAssistantFollowups.map((q, i) => (
+                      <button
+                        key={i}
+                        type="button"
+                        onClick={() => sendMessage(q)}
+                        className="text-xs font-medium text-foreground bg-secondary/40 hover:bg-primary/15 hover:text-primary border border-border/40 hover:border-primary/30 rounded-full px-3 py-1.5 transition-colors"
+                      >
+                        {q}
+                      </button>
+                    ))}
+                  </div>
+                )}
                 {error && (
                   <div className="text-destructive text-sm text-center py-2">{error}</div>
                 )}

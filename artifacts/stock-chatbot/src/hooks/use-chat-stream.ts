@@ -6,6 +6,7 @@ export type MessageState = {
   content: string;
   createdAt: string;
   isStreaming?: boolean;
+  followups?: string[];
 };
 
 interface UseChatStreamOptions {
@@ -82,6 +83,15 @@ export function useChatStream(
                 break outer;
               } else if (data.titleUpdated) {
                 optionsRef.current.onTitleUpdated?.(String(data.titleUpdated));
+              } else if (Array.isArray(data.followups)) {
+                const fu = data.followups
+                  .filter((s: unknown) => typeof s === "string")
+                  .slice(0, 3);
+                setMessages((prev) =>
+                  prev.map((m) =>
+                    m.id === tempAssistantId ? { ...m, followups: fu } : m,
+                  ),
+                );
               } else if (data.content) {
                 setMessages((prev) =>
                   prev.map((m) =>
