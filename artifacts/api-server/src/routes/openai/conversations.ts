@@ -12,6 +12,167 @@ const router: IRouter = Router();
 const groq = new Groq({ apiKey: process.env.GROQ_API_KEY });
 const ALPHA_VANTAGE_KEY = process.env.ALPHA_VANTAGE_API_KEY;
 
+// Tiny in-memory TTL cache to be gentle on Alpha Vantage's 25 req/day free quota.
+type CacheEntry = { ts: number; data: unknown };
+const __cache = new Map<string, CacheEntry>();
+async function cached<T>(key: string, ttlMs: number, loader: () => Promise<T>): Promise<T> {
+  const hit = __cache.get(key);
+  if (hit && Date.now() - hit.ts < ttlMs) return hit.data as T;
+  const data = await loader();
+  __cache.set(key, { ts: Date.now(), data });
+  return data;
+}
+
+// Curated peer map for major tickers. Used both in /peers and in the chat context.
+const PEERS: Record<string, string[]> = {
+  AAPL: ["MSFT", "GOOGL", "META"],
+  MSFT: ["AAPL", "GOOGL", "AMZN"],
+  GOOGL: ["META", "MSFT", "AMZN"],
+  GOOG: ["META", "MSFT", "AMZN"],
+  AMZN: ["WMT", "GOOGL", "MSFT"],
+  META: ["GOOGL", "SNAP", "PINS"],
+  NVDA: ["AMD", "INTC", "AVGO"],
+  AMD: ["NVDA", "INTC", "QCOM"],
+  INTC: ["AMD", "NVDA", "QCOM"],
+  AVGO: ["NVDA", "QCOM", "TXN"],
+  TSLA: ["F", "GM", "RIVN"],
+  F: ["GM", "TSLA", "STLA"],
+  GM: ["F", "TSLA", "STLA"],
+  JPM: ["BAC", "WFC", "C"],
+  BAC: ["JPM", "WFC", "C"],
+  WFC: ["JPM", "BAC", "C"],
+  GS: ["MS", "JPM", "BAC"],
+  WMT: ["TGT", "COST", "AMZN"],
+  COST: ["WMT", "TGT", "KR"],
+  TGT: ["WMT", "COST", "KR"],
+  NFLX: ["DIS", "WBD", "ROKU"],
+  DIS: ["NFLX", "WBD", "CMCSA"],
+  KO: ["PEP", "MNST", "KDP"],
+  PEP: ["KO", "MDLZ", "KHC"],
+  JNJ: ["PFE", "MRK", "LLY"],
+  PFE: ["JNJ", "MRK", "LLY"],
+  MRK: ["JNJ", "PFE", "LLY"],
+  LLY: ["JNJ", "PFE", "MRK"],
+  XOM: ["CVX", "COP", "BP"],
+  CVX: ["XOM", "COP", "BP"],
+  COP: ["XOM", "CVX", "BP"],
+  V: ["MA", "PYPL", "AXP"],
+  MA: ["V", "PYPL", "AXP"],
+  CRM: ["ORCL", "ADBE", "MSFT"],
+  ORCL: ["MSFT", "CRM", "SAP"],
+  ADBE: ["CRM", "ORCL", "MSFT"],
+  UBER: ["LYFT", "DASH", "ABNB"],
+  LYFT: ["UBER", "DASH", "ABNB"],
+  ABNB: ["BKNG", "EXPE", "MAR"],
+  BA: ["LMT", "RTX", "GE"],
+  GE: ["HON", "MMM", "RTX"],
+};
+
+function peersFor(symbol: string): string[] {
+  return PEERS[symbol.toUpperCase()] ?? [];
+}
+
+interface ChartPoint {
+  date: string;
+  open: number;
+  high: number;
+  low: number;
+  close: number;
+  volume: number;
+}
+
+async function fetchDailySeries(
+  symbol: string,
+  full: boolean,
+): Promise<ChartPoint[]> {
+  if (!ALPHA_VANTAGE_KEY) throw new Error("Market data provider not configured");
+  const size = full ? "full" : "compact";
+  const cacheKey = `daily:${symbol}:${size}`;
+  // Cache full size longer (it's expensive to fetch and rarely changes intraday).
+  const ttl = full ? 30 * 60 * 1000 : 5 * 60 * 1000;
+  return cached<ChartPoint[]>(cacheKey, ttl, async () => {
+    const url = `https://www.alphavantage.co/query?function=TIME_SERIES_DAILY&symbol=${symbol}&outputsize=${size}&apikey=${ALPHA_VANTAGE_KEY}`;
+    const resp = await fetch(url);
+    const data = (await resp.json()) as Record<string, any>;
+    const series = data["Time Series (Daily)"];
+    if (!series) {
+      const note = data["Note"] || data["Information"] || data["Error Message"];
+      throw new Error(note || "No data returned for symbol");
+    }
+    return (Object.entries(series) as [string, any][])
+      .map(([date, v]) => ({
+        date,
+        open: parseFloat(v["1. open"]),
+        high: parseFloat(v["2. high"]),
+        low: parseFloat(v["3. low"]),
+        close: parseFloat(v["4. close"]),
+        volume: parseInt(v["5. volume"], 10),
+      }))
+      .sort((a, b) => a.date.localeCompare(b.date));
+  });
+}
+
+async function fetchOverview(symbol: string): Promise<Record<string, any> | null> {
+  if (!ALPHA_VANTAGE_KEY) return null;
+  return cached<Record<string, any> | null>(
+    `overview:${symbol}`,
+    24 * 60 * 60 * 1000,
+    async () => {
+      try {
+        const url = `https://www.alphavantage.co/query?function=OVERVIEW&symbol=${symbol}&apikey=${ALPHA_VANTAGE_KEY}`;
+        const resp = await fetch(url);
+        const data = (await resp.json()) as Record<string, any>;
+        if (!data || !data.Symbol) return null;
+        return data;
+      } catch {
+        return null;
+      }
+    },
+  );
+}
+
+async function fetchNextEarnings(symbol: string): Promise<{ reportDate: string; estimate: string | null } | null> {
+  if (!ALPHA_VANTAGE_KEY) return null;
+  return cached(
+    `earnings:${symbol}`,
+    12 * 60 * 60 * 1000,
+    async () => {
+      try {
+        const url = `https://www.alphavantage.co/query?function=EARNINGS_CALENDAR&symbol=${symbol}&horizon=3month&apikey=${ALPHA_VANTAGE_KEY}`;
+        const resp = await fetch(url);
+        const text = await resp.text();
+        // EARNINGS_CALENDAR returns CSV
+        if (!text || text.startsWith("{")) return null;
+        const lines = text.trim().split(/\r?\n/);
+        if (lines.length < 2) return null;
+        const header = lines[0].split(",");
+        const dateIdx = header.indexOf("reportDate");
+        const estIdx = header.indexOf("estimate");
+        const symIdx = header.indexOf("symbol");
+        if (dateIdx === -1) return null;
+        // Find the soonest future date for our symbol
+        const today = new Date().toISOString().slice(0, 10);
+        let best: { reportDate: string; estimate: string | null } | null = null;
+        for (let i = 1; i < lines.length; i++) {
+          const cols = lines[i].split(",");
+          if (symIdx !== -1 && cols[symIdx]?.toUpperCase() !== symbol) continue;
+          const d = cols[dateIdx];
+          if (!d || d < today) continue;
+          if (!best || d < best.reportDate) {
+            best = {
+              reportDate: d,
+              estimate: estIdx !== -1 ? (cols[estIdx] || null) : null,
+            };
+          }
+        }
+        return best;
+      } catch {
+        return null;
+      }
+    },
+  );
+}
+
 async function fetchMarketData(symbols: string[]): Promise<string> {
   if (!ALPHA_VANTAGE_KEY || symbols.length === 0) return "";
 
@@ -272,38 +433,136 @@ router.get("/chart/:symbol", async (req, res) => {
       res.status(400).json({ error: "Invalid symbol" });
       return;
     }
-    if (!ALPHA_VANTAGE_KEY) {
-      res.status(503).json({ error: "Market data provider not configured" });
-      return;
-    }
-
-    const url = `https://www.alphavantage.co/query?function=TIME_SERIES_DAILY&symbol=${symbol}&outputsize=compact&apikey=${ALPHA_VANTAGE_KEY}`;
-    const resp = await fetch(url);
-    const data = (await resp.json()) as Record<string, any>;
-
-    const series = data["Time Series (Daily)"];
-    if (!series) {
-      const note = data["Note"] || data["Information"] || data["Error Message"];
-      res.status(502).json({ error: note || "No data returned for symbol" });
-      return;
-    }
-
-    const points = Object.entries(series)
-      .map(([date, v]: [string, any]) => ({
-        date,
-        open: parseFloat(v["1. open"]),
-        high: parseFloat(v["2. high"]),
-        low: parseFloat(v["3. low"]),
-        close: parseFloat(v["4. close"]),
-        volume: parseInt(v["5. volume"], 10),
-      }))
-      .sort((a, b) => a.date.localeCompare(b.date));
-
+    const full = String(req.query.full ?? "") === "1";
+    const points = await fetchDailySeries(symbol, full);
     res.setHeader("Cache-Control", "public, max-age=300");
     res.json({ symbol, points });
   } catch (err) {
+    const msg = err instanceof Error ? err.message : "Failed to fetch chart data";
     req.log.error({ err }, "Failed to fetch chart data");
-    res.status(500).json({ error: "Failed to fetch chart data" });
+    res.status(502).json({ error: msg });
+  }
+});
+
+router.get("/overview/:symbol", async (req, res) => {
+  try {
+    const symbol = String(req.params.symbol || "").toUpperCase().trim();
+    if (!/^[A-Z]{1,5}$/.test(symbol)) {
+      res.status(400).json({ error: "Invalid symbol" });
+      return;
+    }
+    const overview = await fetchOverview(symbol);
+    if (!overview) {
+      res.status(404).json({ error: "No company overview available" });
+      return;
+    }
+    res.setHeader("Cache-Control", "public, max-age=3600");
+    res.json({
+      symbol: overview.Symbol,
+      name: overview.Name,
+      sector: overview.Sector,
+      industry: overview.Industry,
+      marketCap: overview.MarketCapitalization,
+      peRatio: overview.PERatio,
+      eps: overview.EPS,
+      dividendYield: overview.DividendYield,
+      week52High: overview["52WeekHigh"],
+      week52Low: overview["52WeekLow"],
+      description: overview.Description,
+    });
+  } catch (err) {
+    req.log.error({ err }, "Failed to fetch overview");
+    res.status(500).json({ error: "Failed to fetch overview" });
+  }
+});
+
+router.get("/earnings/:symbol", async (req, res) => {
+  try {
+    const symbol = String(req.params.symbol || "").toUpperCase().trim();
+    if (!/^[A-Z]{1,5}$/.test(symbol)) {
+      res.status(400).json({ error: "Invalid symbol" });
+      return;
+    }
+    const next = await fetchNextEarnings(symbol);
+    res.setHeader("Cache-Control", "public, max-age=3600");
+    if (!next) {
+      res.json({ symbol, next: null });
+      return;
+    }
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+    const target = new Date(next.reportDate);
+    const daysAway = Math.max(
+      0,
+      Math.round((target.getTime() - today.getTime()) / (24 * 60 * 60 * 1000)),
+    );
+    res.json({
+      symbol,
+      next: { ...next, daysAway },
+    });
+  } catch (err) {
+    req.log.error({ err }, "Failed to fetch earnings");
+    res.status(500).json({ error: "Failed to fetch earnings" });
+  }
+});
+
+router.get("/peers/:symbol", async (req, res) => {
+  const symbol = String(req.params.symbol || "").toUpperCase().trim();
+  if (!/^[A-Z]{1,5}$/.test(symbol)) {
+    res.status(400).json({ error: "Invalid symbol" });
+    return;
+  }
+  res.setHeader("Cache-Control", "public, max-age=86400");
+  res.json({ symbol, peers: peersFor(symbol) });
+});
+
+router.get("/watchlist", async (req, res) => {
+  try {
+    const raw = String(req.query.symbols ?? "");
+    const symbols = raw
+      .split(",")
+      .map((s) => s.trim().toUpperCase())
+      .filter((s) => /^[A-Z]{1,5}$/.test(s))
+      .slice(0, 10);
+
+    if (symbols.length === 0) {
+      res.json({ items: [] });
+      return;
+    }
+
+    const items = await Promise.all(
+      symbols.map(async (symbol) => {
+        try {
+          const points = await fetchDailySeries(symbol, false);
+          if (!points || points.length === 0) {
+            return { symbol, error: "No data" };
+          }
+          const last = points[points.length - 1];
+          const prev = points[points.length - 2] ?? last;
+          const change = last.close - prev.close;
+          const pct = prev.close ? (change / prev.close) * 100 : 0;
+          // Mini sparkline = last 30 closes
+          const spark = points.slice(-30).map((p) => p.close);
+          return {
+            symbol,
+            price: last.close,
+            change,
+            pct,
+            asOf: last.date,
+            spark,
+          };
+        } catch (e) {
+          const msg = e instanceof Error ? e.message : "Failed";
+          return { symbol, error: msg };
+        }
+      }),
+    );
+
+    res.setHeader("Cache-Control", "public, max-age=180");
+    res.json({ items });
+  } catch (err) {
+    req.log.error({ err }, "Failed to fetch watchlist");
+    res.status(500).json({ error: "Failed to fetch watchlist" });
   }
 });
 

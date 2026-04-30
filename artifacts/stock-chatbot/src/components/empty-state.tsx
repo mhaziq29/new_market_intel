@@ -1,10 +1,15 @@
 import { TrendingUp, Activity, BarChart, ShieldAlert } from "lucide-react";
+import { WatchlistSection } from "@/components/watchlist-section";
 
 interface EmptyStateProps {
   onActionSelect: (prompt: string) => void;
 }
 
 export function EmptyState({ onActionSelect }: EmptyStateProps) {
+  const handleWatchlistSelect = (symbol: string) => {
+    onActionSelect(`Give me an updated analysis of ${symbol}: recent price action, near-term catalysts, key support/resistance levels, and what to watch this week. [CHART:${symbol}]`);
+  };
+
   const cards = [
     {
       title: "Stock Analysis",
@@ -53,6 +58,8 @@ export function EmptyState({ onActionSelect }: EmptyStateProps) {
       <p className="text-muted-foreground text-center max-w-md mb-12 text-sm md:text-base leading-relaxed">
         I'm your AI financial analyst. Ask me to break down earnings reports, evaluate macro trends, or analyze specific stock tickers.
       </p>
+
+      <WatchlistSection onSelect={handleWatchlistSelect} />
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4 w-full max-w-3xl">
         {cards.map((card, i) => (
