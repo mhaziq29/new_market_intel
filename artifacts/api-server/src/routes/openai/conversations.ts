@@ -190,6 +190,44 @@ SHORT-TERM OUTLOOK (REQUIRED when a ticker is the focus):
 
 Always end with a brief disclaimer that this is for informational purposes only and not financial advice.`;
 
+router.get("/fx/:to", async (req, res) => {
+  try {
+    const to = String(req.params.to || "").toUpperCase().trim();
+    if (!/^[A-Z]{3}$/.test(to)) {
+      res.status(400).json({ error: "Invalid currency code" });
+      return;
+    }
+    if (to === "USD") {
+      res.setHeader("Cache-Control", "public, max-age=600");
+      res.json({ from: "USD", to: "USD", rate: 1 });
+      return;
+    }
+    if (!ALPHA_VANTAGE_KEY) {
+      res.status(503).json({ error: "FX provider not configured" });
+      return;
+    }
+
+    const url = `https://www.alphavantage.co/query?function=CURRENCY_EXCHANGE_RATE&from_currency=USD&to_currency=${to}&apikey=${ALPHA_VANTAGE_KEY}`;
+    const resp = await fetch(url);
+    const data = (await resp.json()) as Record<string, any>;
+    const ex = data["Realtime Currency Exchange Rate"];
+    const rateStr = ex?.["5. Exchange Rate"];
+    const rate = rateStr ? parseFloat(rateStr) : NaN;
+
+    if (!isFinite(rate) || rate <= 0) {
+      const note = data["Note"] || data["Information"] || data["Error Message"];
+      res.status(502).json({ error: note || "No FX rate returned" });
+      return;
+    }
+
+    res.setHeader("Cache-Control", "public, max-age=600");
+    res.json({ from: "USD", to, rate });
+  } catch (err) {
+    req.log.error({ err }, "Failed to fetch FX rate");
+    res.status(500).json({ error: "Failed to fetch FX rate" });
+  }
+});
+
 router.get("/chart/:symbol", async (req, res) => {
   try {
     const symbol = String(req.params.symbol || "").toUpperCase().trim();

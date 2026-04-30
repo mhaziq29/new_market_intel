@@ -33,6 +33,31 @@ const RANGE_DAYS: Record<Range, number> = {
   MAX: 100000,
 };
 
+interface CurrencyDef {
+  code: string;
+  symbol: string;
+  label: string;
+}
+
+const CURRENCIES: CurrencyDef[] = [
+  { code: "USD", symbol: "$", label: "US Dollar" },
+  { code: "EUR", symbol: "€", label: "Euro" },
+  { code: "GBP", symbol: "£", label: "British Pound" },
+  { code: "JPY", symbol: "¥", label: "Japanese Yen" },
+  { code: "INR", symbol: "₹", label: "Indian Rupee" },
+  { code: "CAD", symbol: "C$", label: "Canadian Dollar" },
+  { code: "AUD", symbol: "A$", label: "Australian Dollar" },
+  { code: "CHF", symbol: "Fr", label: "Swiss Franc" },
+  { code: "CNY", symbol: "¥", label: "Chinese Yuan" },
+  { code: "HKD", symbol: "HK$", label: "Hong Kong Dollar" },
+  { code: "SGD", symbol: "S$", label: "Singapore Dollar" },
+  { code: "AED", symbol: "د.إ", label: "UAE Dirham" },
+  { code: "BRL", symbol: "R$", label: "Brazilian Real" },
+  { code: "ZAR", symbol: "R", label: "South African Rand" },
+];
+
+const FX_STORAGE_KEY = "marketintel.currency";
+
 interface StockChartProps {
   symbol: string;
 }
@@ -42,6 +67,13 @@ export const StockChart = memo(({ symbol }: StockChartProps) => {
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [range, setRange] = useState<Range>("3M");
+  const [currency, setCurrency] = useState<string>(() => {
+    if (typeof window === "undefined") return "USD";
+    return window.localStorage.getItem(FX_STORAGE_KEY) || "USD";
+  });
+  const [fxRate, setFxRate] = useState<number>(1);
+  const [fxLoading, setFxLoading] = useState(false);
+  const [fxError, setFxError] = useState<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -72,6 +104,48 @@ export const StockChart = memo(({ symbol }: StockChartProps) => {
     };
   }, [symbol]);
 
+  useEffect(() => {
+    if (typeof window !== "undefined") {
+      window.localStorage.setItem(FX_STORAGE_KEY, currency);
+    }
+    if (currency === "USD") {
+      setFxRate(1);
+      setFxError(null);
+      setFxLoading(false);
+      return;
+    }
+
+    let cancelled = false;
+    setFxLoading(true);
+    setFxError(null);
+
+    const base = import.meta.env.BASE_URL || "/";
+    fetch(`${base}api/openai/fx/${encodeURIComponent(currency)}`)
+      .then(async (r) => {
+        if (!r.ok) {
+          const j = await r.json().catch(() => ({}));
+          throw new Error(j.error || `HTTP ${r.status}`);
+        }
+        return r.json();
+      })
+      .then((d: { rate: number }) => {
+        if (!cancelled) setFxRate(d.rate);
+      })
+      .catch((e: Error) => {
+        if (!cancelled) {
+          setFxError(e.message);
+          setFxRate(1);
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setFxLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [currency]);
+
   if (loading) {
     return (
       <div className="my-4 rounded-xl border border-border/50 bg-card/40 p-6 flex items-center justify-center min-h-[260px]">
@@ -99,7 +173,18 @@ export const StockChart = memo(({ symbol }: StockChartProps) => {
     );
   }
 
-  const sliced = data.points.slice(-RANGE_DAYS[range]);
+  const currencyDef =
+    CURRENCIES.find((c) => c.code === currency) ?? CURRENCIES[0];
+  const sym = currencyDef.symbol;
+  // Avoid sub-cent rounding noise for high-rate currencies like JPY/INR
+  const decimals = fxRate >= 50 ? 0 : 2;
+  const fmt = (v: number) => `${sym}${v.toLocaleString(undefined, {
+    minimumFractionDigits: decimals,
+    maximumFractionDigits: decimals,
+  })}`;
+
+  const slicedRaw = data.points.slice(-RANGE_DAYS[range]);
+  const sliced = slicedRaw.map((p) => ({ ...p, close: p.close * fxRate }));
   const first = sliced[0]?.close ?? 0;
   const last = sliced[sliced.length - 1]?.close ?? 0;
   const change = last - first;
@@ -120,9 +205,9 @@ export const StockChart = memo(({ symbol }: StockChartProps) => {
               Daily close
             </span>
           </div>
-          <div className="flex items-baseline gap-3 mt-1">
+          <div className="flex items-baseline gap-3 mt-1 flex-wrap">
             <span className="text-2xl font-bold tabular-nums text-foreground">
-              ${last.toFixed(2)}
+              {fxLoading ? "…" : fmt(last)}
             </span>
             <span
               className={
@@ -136,29 +221,61 @@ export const StockChart = memo(({ symbol }: StockChartProps) => {
                 <TrendingDown className="w-4 h-4" />
               )}
               {isUp ? "+" : ""}
-              {change.toFixed(2)} ({isUp ? "+" : ""}
+              {fmt(change).replace(sym, "")}
+              {sym} ({isUp ? "+" : ""}
               {pct.toFixed(2)}%)
             </span>
-            <span className="text-xs text-muted-foreground">over {range}</span>
+            <span className="text-xs text-muted-foreground">
+              over {range} · {currencyDef.code}
+              {currency !== "USD" && fxRate ? (
+                <span className="ml-1 opacity-60">
+                  (1 USD = {fxRate.toFixed(decimals === 0 ? 2 : 4)} {currency})
+                </span>
+              ) : null}
+            </span>
           </div>
+          {fxError && (
+            <div className="text-[11px] text-destructive mt-1">
+              FX rate unavailable — showing USD. ({fxError})
+            </div>
+          )}
         </div>
 
-        <div className="flex gap-1 bg-secondary/40 rounded-md p-0.5 text-xs">
-          {(Object.keys(RANGE_DAYS) as Range[]).map((r) => (
-            <button
-              key={r}
-              type="button"
-              onClick={() => setRange(r)}
-              className={
-                "px-2.5 py-1 rounded font-medium transition-colors " +
-                (range === r
-                  ? "bg-primary text-primary-foreground shadow-sm"
-                  : "text-muted-foreground hover:text-foreground")
-              }
+        <div className="flex flex-col items-end gap-2">
+          <div className="relative">
+            <select
+              value={currency}
+              onChange={(e) => setCurrency(e.target.value)}
+              aria-label="Display currency"
+              className="appearance-none bg-secondary/40 hover:bg-secondary/60 transition-colors text-xs font-medium text-foreground rounded-md pl-2.5 pr-7 py-1.5 border border-border/40 cursor-pointer focus:outline-none focus:ring-2 focus:ring-primary/40"
             >
-              {r}
-            </button>
-          ))}
+              {CURRENCIES.map((c) => (
+                <option key={c.code} value={c.code}>
+                  {c.symbol} {c.code} · {c.label}
+                </option>
+              ))}
+            </select>
+            <span className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-xs text-muted-foreground">
+              ▾
+            </span>
+          </div>
+          <div className="flex gap-1 bg-secondary/40 rounded-md p-0.5 text-xs">
+            {(Object.keys(RANGE_DAYS) as Range[]).map((r) => (
+              <button
+                key={r}
+                type="button"
+                onClick={() => setRange(r)}
+                className={
+                  "px-2.5 py-1 rounded font-medium transition-colors " +
+                  (range === r
+                    ? "bg-primary text-primary-foreground shadow-sm"
+                    : "text-muted-foreground hover:text-foreground")
+                }
+              >
+                {r}
+              </button>
+            ))}
+          </div>
         </div>
       </div>
 
@@ -193,8 +310,12 @@ export const StockChart = memo(({ symbol }: StockChartProps) => {
               tick={{ fontSize: 11, fill: "hsl(var(--muted-foreground))" }}
               tickLine={false}
               axisLine={false}
-              tickFormatter={(v: number) => `$${v.toFixed(0)}`}
-              width={50}
+              tickFormatter={(v: number) =>
+                `${sym}${v.toLocaleString(undefined, {
+                  maximumFractionDigits: 0,
+                })}`
+              }
+              width={64}
             />
             <Tooltip
               contentStyle={{
@@ -204,7 +325,7 @@ export const StockChart = memo(({ symbol }: StockChartProps) => {
                 fontSize: 12,
               }}
               labelStyle={{ color: "hsl(var(--muted-foreground))" }}
-              formatter={(value: number) => [`$${value.toFixed(2)}`, "Close"]}
+              formatter={(value: number) => [fmt(value), "Close"]}
             />
             <Area
               type="monotone"
