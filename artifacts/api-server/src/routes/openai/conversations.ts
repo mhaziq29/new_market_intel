@@ -23,6 +23,34 @@ async function cached<T>(key: string, ttlMs: number, loader: () => Promise<T>): 
   return data;
 }
 
+// Alpha Vantage free tier allows only 1 request per second.
+// This serial queue ensures we never fire two AV requests simultaneously,
+// and waits 1.3 s after each call before starting the next.
+const AV_INTERVAL_MS = 1300;
+let _avChain: Promise<void> = Promise.resolve();
+
+function avFetch(url: string): Promise<Response> {
+  let resolveResult!: (r: Response) => void;
+  let rejectResult!: (e: unknown) => void;
+  const resultPromise = new Promise<Response>((res, rej) => {
+    resolveResult = res;
+    rejectResult = rej;
+  });
+
+  _avChain = _avChain.then(async () => {
+    try {
+      const resp = await fetch(url);
+      resolveResult(resp);
+    } catch (e) {
+      rejectResult(e);
+    }
+    // Always pause before the next queued call, even on error.
+    await new Promise<void>((r) => setTimeout(r, AV_INTERVAL_MS));
+  });
+
+  return resultPromise;
+}
+
 // Curated peer map for major tickers. Used both in /peers and in the chat context.
 const PEERS: Record<string, string[]> = {
   AAPL: ["MSFT", "GOOGL", "META"],
@@ -92,7 +120,7 @@ async function fetchDailySeries(
   const ttl = full ? 30 * 60 * 1000 : 5 * 60 * 1000;
   return cached<ChartPoint[]>(cacheKey, ttl, async () => {
     const url = `https://www.alphavantage.co/query?function=TIME_SERIES_DAILY&symbol=${symbol}&outputsize=${size}&apikey=${ALPHA_VANTAGE_KEY}`;
-    const resp = await fetch(url);
+    const resp = await avFetch(url);
     const data = (await resp.json()) as Record<string, any>;
     const series = data["Time Series (Daily)"];
     if (!series) {
@@ -120,7 +148,7 @@ async function fetchOverview(symbol: string): Promise<Record<string, any> | null
     async () => {
       try {
         const url = `https://www.alphavantage.co/query?function=OVERVIEW&symbol=${symbol}&apikey=${ALPHA_VANTAGE_KEY}`;
-        const resp = await fetch(url);
+        const resp = await avFetch(url);
         const data = (await resp.json()) as Record<string, any>;
         if (!data || !data.Symbol) return null;
         return data;
@@ -139,7 +167,7 @@ async function fetchNextEarnings(symbol: string): Promise<{ reportDate: string; 
     async () => {
       try {
         const url = `https://www.alphavantage.co/query?function=EARNINGS_CALENDAR&symbol=${symbol}&horizon=3month&apikey=${ALPHA_VANTAGE_KEY}`;
-        const resp = await fetch(url);
+        const resp = await avFetch(url);
         const text = await resp.text();
         // EARNINGS_CALENDAR returns CSV
         if (!text || text.startsWith("{")) return null;
@@ -181,7 +209,7 @@ async function fetchMarketData(symbols: string[]): Promise<string> {
   for (const symbol of symbols.slice(0, 3)) {
     try {
       const url = `https://www.alphavantage.co/query?function=GLOBAL_QUOTE&symbol=${symbol}&apikey=${ALPHA_VANTAGE_KEY}`;
-      const resp = await fetch(url);
+      const resp = await avFetch(url);
       const data = await resp.json() as Record<string, any>;
       const q = data["Global Quote"];
       if (q && q["05. price"]) {
@@ -221,7 +249,7 @@ async function fetchNewsForTickers(symbols: string[]): Promise<string> {
   for (const symbol of symbols.slice(0, 3)) {
     try {
       const url = `https://www.alphavantage.co/query?function=NEWS_SENTIMENT&tickers=${symbol}&limit=8&sort=LATEST&apikey=${ALPHA_VANTAGE_KEY}`;
-      const resp = await fetch(url);
+      const resp = await avFetch(url);
       const data = (await resp.json()) as Record<string, any>;
       const feed = Array.isArray(data?.feed) ? data.feed : [];
       if (feed.length === 0) continue;
@@ -406,7 +434,7 @@ router.get("/fx/:to", async (req, res) => {
     }
 
     const url = `https://www.alphavantage.co/query?function=CURRENCY_EXCHANGE_RATE&from_currency=USD&to_currency=${to}&apikey=${ALPHA_VANTAGE_KEY}`;
-    const resp = await fetch(url);
+    const resp = await avFetch(url);
     const data = (await resp.json()) as Record<string, any>;
     const ex = data["Realtime Currency Exchange Rate"];
     const rateStr = ex?.["5. Exchange Rate"];
